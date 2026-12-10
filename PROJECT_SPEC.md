@@ -9,7 +9,7 @@ Target effort: about 107 hours, so 9 to 11 weeks at 10 to 12 hours a week. Stret
 
 This is the plan, not the code. You build the lab with Claude Code in WSL2, phase by phase, from this file. It holds the requirements, the design, the interfaces between the parts, the tests to write, and a pass or fail check for every phase. Claude Code needs nothing else.
 
-Five things are given in full, because they are the design itself rather than its implementation: the topology (`lab/nac.clab.yml`), the policy (`policy/nac.yaml`), the scenarios that define "done" (`verify/scenarios.yaml`), the CI workflow, and CLAUDE.md. Everything else is described: what each file must do, which interface it implements (section 2.12), and which tests prove it.
+Five things are given in full, because they are the design itself rather than its implementation: the topology (`lab/nac.clab.yml`), the policy (`policy/nac.yaml`), the scenarios that define "done" (`verify/scenarios.yaml`), the CI workflow, and CLAUDE.md (which stays on your machine: it's gitignored and never pushed). Everything else is described: what each file must do, which interface it implements (section 2.12), and which tests prove it.
 
 Rules for the build:
 
@@ -22,7 +22,7 @@ Rules for the build:
 
 ### 0.1 Working with Claude Code
 
-1. Put this file at the repo root as `PROJECT_SPEC.md` and section 7 as `CLAUDE.md`. Claude Code reads CLAUDE.md at the start of every session.
+1. Put this file at the repo root as `PROJECT_SPEC.md` and section 7 as `CLAUDE.md`. Claude Code reads CLAUDE.md at the start of every session. CLAUDE.md is local only: it's in `.gitignore` from the first commit and never goes to GitHub, so never `git add -f` it.
 2. One phase per session. A prompt that works: "Read PROJECT_SPEC.md sections 2, 2.11 and 2.12, then phase N in section 4. Show me your plan first. Write the listed tests before the code, then run the acceptance check. Don't start phase N+1."
 3. Read its plan before it writes anything, and push back where it drifts from section 2.12. That's where mismatches between phases come from.
 4. Commands that need sudo (`make preflight`, `make spike`, `make up`, `make radius-only`) are best run by you in a second WSL terminal, with the output pasted back to Claude Code. You see exactly what touches your system.
@@ -771,7 +771,7 @@ Every file below is described in the phase that creates it (section 4). The five
 Network-Access-Control/
   .github/workflows/ci.yml        unit job (every push) + lab job (Containerlab on the runner), weekly cron
   .gitignore
-  CLAUDE.md                       section 7
+  CLAUDE.md                       section 7; local only, gitignored, never pushed
   Makefile                        every workflow is a make target; `make help` lists them
   README.md                       written in phase 12 (outline in section 6)
   pyproject.toml                  package nac-lab, CLI `nac`
@@ -895,14 +895,14 @@ At 10 to 12 hours a week that's 9 to 11 weeks. Stretch work (phase 13) is on top
 1. Docker in WSL2: Docker Desktop with WSL integration for your Ubuntu distro, or Docker Engine installed inside Ubuntu. Add yourself to the `docker` group and log in again.
 2. Containerlab 0.83.0: `bash -c "$(curl -sL https://get.containerlab.dev)" -- -v 0.83.0`.
 3. `sudo apt install -y make python3-venv python3-pip openssl shellcheck jq nftables`.
-4. Create the repo in the WSL filesystem: `mkdir -p ~/code/Network-Access-Control && cd ~/code/Network-Access-Control && git init`. Add this file as `PROJECT_SPEC.md` and section 7 as `CLAUDE.md`.
+4. Create the repo in the WSL filesystem: `mkdir -p ~/code/Network-Access-Control && cd ~/code/Network-Access-Control && git init`. Add this file as `PROJECT_SPEC.md` and section 7 as `CLAUDE.md`, and put `CLAUDE.md` in `.gitignore` before the first commit so it never reaches GitHub.
 5. Have Claude Code write `scripts/preflight.sh`, then run it yourself (it uses sudo).
 
 **Files.**
 
 | File | Must do |
 |---|---|
-| `scripts/preflight.sh` | `set -euo pipefail`. Fail with a clear message unless: running on Linux; `docker info` works; `containerlab`, `openssl`, `python3` (3.12 or newer) and `nft` exist. `sudo modprobe bridge 8021q nf_conntrack nft_ct` (W3). Check the netdev family with `sudo nft -c -f -` on `table netdev preflight { chain c { type filter hook ingress device "lo" priority 0; } }` and fail if it's rejected (W1). Try the same with a `table bridge` and only print a note if it works (CI runners have it, WSL doesn't). Print the kernel and Containerlab versions, then `PASS` |
+| `scripts/preflight.sh` | `set -euo pipefail`. Fail with a clear message unless: running on Linux; `docker info` works; `containerlab`, `openssl`, `python3` (3.12 or newer) and `nft` exist. `sudo modprobe bridge 8021q nf_conntrack nft_ct` (W3). Check the netdev family with `sudo nft -c -f -` on `table netdev preflight { chain c { type filter hook ingress device "lo" priority 0; }; }` (the `;` after the inner `}` is required on one line; without it nft gives a syntax error that looks like a kernel failure) and fail if it's rejected (W1). Try the same with a `table bridge` and only print a note if it works (CI runners have it, WSL doesn't). Print the kernel and Containerlab versions, then `PASS` |
 
 **Acceptance check.**
 
@@ -921,7 +921,7 @@ If `modprobe` fails, run `wsl --update` and `wsl --shutdown` from Windows and tr
 | File | Must do |
 |---|---|
 | `pyproject.toml` | Package `nac-lab` 0.1.0, `requires-python = ">=3.12"`, MIT, runtime dependency PyYAML only, dev extras `pytest`, `ruff`, `pyrad==2.6.0`; console script `nac = nac.cli:main`. Ruff: `target-version = "py312"` (W51), line length 120, rules E F W I B UP C90 S, ignoring S105, S106 and E501 in `tests/`. pytest `testpaths = ["tests"]` |
-| `.gitignore` | `build/`, `pki/out/`, `reports/`, `.venv/`, `__pycache__/`, `.pytest_cache/`, `.ruff_cache/`, `lab/clab-*/` |
+| `.gitignore` | `CLAUDE.md` (local only), `build/`, `pki/out/`, `reports/`, `.venv/`, `__pycache__/`, `.pytest_cache/`, `.ruff_cache/`, `lab/clab-*/` |
 | `Makefile` | Targets in the table below. `VENV := .venv`, `PY := $(VENV)/bin/python`. `make help` prints every target with its `## comment` |
 | `README.md` | Stub: title, one paragraph, "work in progress". Written properly in phase 12 |
 | `nac/__init__.py` | `__version__ = "0.1.0"` |
@@ -962,7 +962,9 @@ Makefile targets (dependencies in brackets):
 **Acceptance check.**
 
 ```bash
-make venv && .venv/bin/nac --help >/dev/null && .venv/bin/ruff check . && echo PASS
+make venv && .venv/bin/nac --help >/dev/null && .venv/bin/ruff check . \
+  && git check-ignore -q CLAUDE.md && ! git ls-files --error-unmatch CLAUDE.md 2>/dev/null \
+  && echo PASS
 ```
 
 ### Phase 2: Data-plane spike (4 h), first risk check
@@ -2078,7 +2080,7 @@ Written plain and short on purpose. Fill the brackets from your own runs; don't 
 
 ## 7. CLAUDE.md
 
-Put this at the repo root. It's short on purpose: the spec has the detail.
+Put this at the repo root. It's short on purpose: the spec has the detail. It stays on your machine: `.gitignore` lists it, and it's never committed or pushed.
 
 **`CLAUDE.md`**
 
@@ -2111,6 +2113,8 @@ of truth; build phases in order and don't start a phase until its check passes.
 6. When a fix changes behaviour described in PROJECT_SPEC.md, update the spec in
    the same commit.
 7. Writing outside code: no em or en dashes, no dash bullets, no emojis.
+8. This file is local only. It's in .gitignore; never `git add -f` it or mention it
+   in the README or other committed files.
 ```
 
 ## Appendix A. Interview Q&A
