@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 9 * * 1"        # weekly: catches Ubuntu package and Containerlab drift
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -e '.[dev]'
+      - name: Lint
+        run: |
+          command -v shellcheck >/dev/null || sudo apt-get install -y shellcheck
+          .venv/bin/ruff check .
+          # Until phase 6 adds lab/nodes/: shellcheck -x -e SC1091 scripts/*.sh lab/nodes/*/*.sh lab/nodes/radius/quarantine-check
+          shellcheck -x -e SC1091 scripts/*.sh
+          # Phase 5: .venv/bin/nac lint
+      - name: Unit tests (includes real TLS handshakes against a fresh PKI)
+        run: .venv/bin/python -m pytest
+      # Phase 5:
+      # - name: Golden files are current
+      #   run: |
+      #     rm -rf /tmp/golden
+      #     .venv/bin/nac render --secrets tests/fixtures/secrets -o /tmp/golden
+      #     diff -r /tmp/golden tests/golden

@@ -1,1 +1,12 @@
+# Local only, never pushed.
 CLAUDE.md
+# Generated: secrets, rendered config, staged PKI, keys.
+build/
+pki/out/
+reports/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+lab/clab-*/
+*.egg-info/

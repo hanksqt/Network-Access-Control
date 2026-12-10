@@ -920,7 +920,7 @@ If `modprobe` fails, run `wsl --update` and `wsl --shutdown` from Windows and tr
 
 | File | Must do |
 |---|---|
-| `pyproject.toml` | Package `nac-lab` 0.1.0, `requires-python = ">=3.12"`, MIT, runtime dependency PyYAML only, dev extras `pytest`, `ruff`, `pyrad==2.6.0`; console script `nac = nac.cli:main`. Ruff: `target-version = "py312"` (W51), line length 120, rules E F W I B UP C90 S, ignoring S105, S106 and E501 in `tests/`. pytest `testpaths = ["tests"]` |
+| `pyproject.toml` | Package `nac-lab` 0.1.0, `requires-python = ">=3.12"`, MIT, runtime dependency PyYAML only, dev extras `pytest`, `ruff`, `pyrad==2.6.0`; console script `nac = nac.cli:main`. Ruff: `target-version = "py312"` (W51), line length 120, rules E F W I B UP C90 S, ignoring S101 (pytest asserts), S105, S106, S603, S607 (tests run openssl and the CLI) and E501 in `tests/`. pytest `testpaths = ["tests"]` |
 | `.gitignore` | `CLAUDE.md` (local only), `build/`, `pki/out/`, `reports/`, `.venv/`, `__pycache__/`, `.pytest_cache/`, `.ruff_cache/`, `lab/clab-*/` |
 | `Makefile` | Targets in the table below. `VENV := .venv`, `PY := $(VENV)/bin/python`. `make help` prints every target with its `## comment` |
 | `README.md` | Stub: title, one paragraph, "work in progress". Written properly in phase 12 |
