@@ -2,67 +2,64 @@
 
 [![ci](https://github.com/hanksqt/Network-Access-Control/actions/workflows/ci.yml/badge.svg)](https://github.com/hanksqt/Network-Access-Control/actions/workflows/ci.yml)
 
-Port-based network access control built from open source parts and run end to end in Containerlab.
-A Linux access switch runs an 802.1X and MAB authenticator written in Python (nacd). It relays EAP to
-two FreeRADIUS 3.2.5 servers whose policy is rendered from one YAML file, puts each device in the VLAN
-and port ACL that RADIUS returns, and accepts Change of Authorization. A secops node turns RADIUS
-accounting into PAN-OS User-ID mappings and runs a quarantine playbook an alert can trigger. All 13
-nodes deploy on a GitHub runner on every push and 16 scenarios check the result.
+Port-based network access control (NAC) built from open source parts, running in Containerlab.
+The access switch runs an 802.1X and MAB authenticator I wrote in Python (nacd). It relays EAP to two
+FreeRADIUS servers, puts each device in the VLAN and port ACL that RADIUS sends back, and takes Change
+of Authorization requests. RADIUS policy is one YAML file rendered into FreeRADIUS config.
+
+A secops node turns accounting into PAN-OS User-ID mappings and runs a quarantine playbook that an
+alert can trigger. CI deploys all 13 nodes on a GitHub runner on every push and runs 16 scenarios
+against them.
 
 ## Why
 
-Anything plugged into an office wall jack lands on the corporate network unless the switch port asks
-who it is first. NAC answers that per port: who is this (certificate, password, or MAC for printers),
-which VLAN it goes to, what it may reach, and what happens when something breaks, like a revoked
-certificate or RADIUS being down. After admission, the security team needs two more things: which user
-is behind an IP, and a way to pull a compromised host off the network without walking to the switch.
-In real networks Cisco ISE and Aruba ClearPass do this job; this lab builds the same moving parts so
-each one can be read, broken and tested.
+Plug something into an office wall jack and it lands on the corporate network, unless the switch port
+asks who it is first. That's what NAC does on every port. It works out who the device is (certificate,
+password, or just its MAC for printers), which VLAN it belongs in, what it may reach, and what happens
+when something goes wrong: a revoked certificate, an unknown device, RADIUS being down.
+
+The security team wants two more things once a device is in. Which user is behind this IP? And can we
+pull this laptop off the network now, without anyone walking to the switch? Cisco ISE and Aruba
+ClearPass do all of this in real networks. Here every piece is small enough to read and break on
+purpose.
 
 ## Topology
 
-```
-+---------------------+ +---------------------+ +---------------------+ +---------------------+
-| radius1             | | radius2             | | srv                 | | secops 10.80.100.40 |
-| 10.80.100.11        | | 10.80.100.12        | | 10.80.100.20 app    | | useridd, mockpan    |
-| FreeRADIUS 3.2.5    | | FreeRADIUS 3.2.5    | | 10.80.100.30 portal | | playbook, selftest  |
-+----------+----------+ +----------+----------+ +----------+----------+ +----------+----------+
-      eth1 |                  eth1 |                  eth1 |                  eth1 |
-           |                       |                       |                       |
-      eth2 |                  eth3 |                  eth4 |                  eth5 |
-    +------+-----------------------+-----------------------+-----------------------+-------+
-    | dcsw  data-center switch: plain Linux bridge, server LAN 10.80.100.0/24, no NAC      |
-    +------------------------------------------+-------------------------------------------+
-                                          eth1 |
-                                               |
-                                          eth2 |
-            +----------------------------------+---------------------+      +-----------------+
-            | core  router-on-a-stick, DHCP + DNS (dnsmasq),         |      | inet            |
-            |       inter-VLAN policy (nftables)                     |      | 203.0.113.10/24 |
-            | eth1.V = 10.80.V.1/24 for V = 10 20 30 40 50 99        | eth3 | web on :80      |
-            | eth2 10.80.100.1/24    eth3 203.0.113.1/24             |------| (the internet)  |
-            +----------------------------------+---------------------+ eth1 +-----------------+
-                                          eth1 |
-                                               | 802.1Q trunk, VLANs 10 20 30 40 50 99 tagged
-                                         eth24 |
-  +--------------------------------------------+-----------------------------------------------+
-  | sw1  access switch: VLAN-aware bridge br0 (vlan_filtering 1, vlan_default_pvid 0)          |
-  |      mgmt10 = VLAN 10 SVI 10.80.10.2 (NAS IP)    nacd: 802.1X, MAB, CoA on :3799           |
-  |      every access port: netdev ingress chain (EAPOL always; authorized MAC + ACL)          |
-  +---------+------------------+------------------+------------------+------------------+------+
-       eth1 |             eth2 |             eth3 |             eth4 |             eth5 |
-            |                  |                  |                  |                  |
-       eth1 |             eth1 |             eth1 |             eth1 |             eth1 |
-  +---------+------+ +---------+------+ +---------+------+ +---------+------+ +---------+--------+
-  | h1 laptop      | | h2 user        | | h3 printer     | | h4 unknown     | | h5 bad laptop    |
-  | EAP-TLS        | | PEAP alice     | | no supplicant  | | no supplicant  | | revoked/expired  |
-  | laptop1 cert   | | (bob, carol)   | | MAB allowed    | | MAB rejected   | | wrong EKU, rogue |
-  | -> CORP 20     | | -> CORP 20     | | -> IOT 40      | | -> GUEST 30    | | -> held          |
-  +----------------+ +----------------+ +----------------+ +----------------+ +------------------+
+```mermaid
+flowchart TB
+  subgraph lan["Server LAN 10.80.100.0/24"]
+    direction LR
+    r1["radius1<br/>10.80.100.11<br/>FreeRADIUS 3.2.5"]
+    r2["radius2<br/>10.80.100.12<br/>FreeRADIUS 3.2.5"]
+    srv["srv<br/>.20 app and print server<br/>.30 remediation portal"]
+    secops["secops 10.80.100.40<br/>useridd, mockpan, playbook"]
+  end
+  dcsw["dcsw<br/>plain Linux bridge, no NAC"]
+  core["core<br/>router on a stick, DHCP and DNS<br/>inter-VLAN policy in nftables<br/>eth1.V = 10.80.V.1/24"]
+  inet["inet<br/>203.0.113.10<br/>stands in for the internet"]
+  sw1["sw1 access switch, NAS IP 10.80.10.2<br/>nacd: 802.1X, MAB, CoA on 3799<br/>VLAN-aware bridge, netdev chain per port"]
+  subgraph ports["Access ports"]
+    direction LR
+    h1["h1 laptop<br/>EAP-TLS cert<br/>CORP 20"]
+    h2["h2 user<br/>PEAP alice, bob, carol<br/>CORP 20"]
+    h3["h3 printer<br/>no supplicant, MAB<br/>IOT 40"]
+    h4["h4 unknown device<br/>MAB rejected<br/>GUEST 30"]
+    h5["h5 bad certificates<br/>revoked, expired, rogue<br/>held"]
+  end
+  r1 & r2 & srv & secops --- dcsw
+  dcsw --- core
+  core ---|eth3| inet
+  core ===|"802.1Q trunk, VLANs 10 20 30 40 50 99"| sw1
+  sw1 ---|eth1| h1
+  sw1 ---|eth2| h2
+  sw1 ---|eth3| h3
+  sw1 ---|eth4| h4
+  sw1 ---|eth5| h5
 ```
 
-Every node also has eth0 on the management network 172.20.25.0/24. Endpoints firewall it so it
-can't be used to walk around the NAC.
+Every node also has eth0 on the management network 172.20.25.0/24, and endpoints firewall it so it
+can't be used to get around the NAC. The full ASCII diagram with every interface is in
+[PROJECT_SPEC.md 2.2](PROJECT_SPEC.md#22-network-topology).
 
 | VLAN | Name | Subnet | Gets there by | May reach |
 |---|---|---|---|---|
@@ -86,31 +83,44 @@ can't be used to walk around the NAC.
 
 ## How it works
 
-**nacd** ([2.8](PROJECT_SPEC.md#28-the-port-state-machine)) runs one state machine per port: down,
-connecting, authenticating, authorized, held. It speaks EAPOL to the endpoint over an AF_PACKET socket
-and RADIUS to the servers, tries 802.1X first and MAB after the 802.1X timeout, lets 802.1X take over a
-MAB session, and falls back to the guest VLAN or, with every server dead, the critical VLAN. The state
-machine is pure Python that takes events and returns actions, so its 62 unit tests (398 in the repo)
-need no lab. Enforcement has two layers: bridge VLAN membership puts the port in the right VLAN, and a netdev
-ingress chain per port drops everything except EAPOL until a MAC is authorized, then jumps to the
-session's ACL. DHCP snooping learns the IP for accounting.
+### nacd, the authenticator
 
-**FreeRADIUS policy** ([2.9](PROJECT_SPEC.md#29-radius-policy-and-attributes)) is rendered from
-`policy/nac.yaml` by `nac render` into clients, users, the MAB allowlist and an unlang policy, with
-golden files in `tests/golden`. EAP-TLS checks the CRL, PEAP returns the inner user name so
-accounting shows `alice` and not `anonymous@nac.test`, and every request and reply carries
-Message-Authenticator first (BlastRADIUS).
+One state machine per port ([2.8](PROJECT_SPEC.md#28-the-port-state-machine)): down, connecting,
+authenticating, authorized, held. nacd talks EAPOL to the endpoint over an AF_PACKET socket and RADIUS
+to the servers. It tries 802.1X first and MAB after the 802.1X timeout, and lets 802.1X take over a MAB
+session. A rejected MAB device goes to the guest VLAN. If every server is dead, new logins get the
+critical VLAN.
 
-**CoA quarantine** ([2.7 H](PROJECT_SPEC.md#27-authentication-flows-step-by-step)): an alert posts an
-IP to the playbook, which asks useridd for the RADIUS session behind it, adds the MAC to a quarantine
-list FreeRADIUS checks on every Accept, and sends a CoA with Filter-Id QUARANTINE to the switch. The
-host keeps its IP but can only reach DHCP, DNS and the portal. Because the list is checked on every
-Accept, reauthenticating doesn't undo it. Release removes the MAC and sends a CoA reauthenticate.
+The state machine itself does no I/O. It takes events and returns actions, which is why its 62 unit
+tests (398 in the repo) run without a lab.
 
-**User-ID** ([2.7 I](PROJECT_SPEC.md#27-authentication-flows-step-by-step)): useridd tails both
-servers' accounting logs, keeps sessions by Acct-Session-Id, and posts PAN-OS `uid-message` XML
-(login, logout, logout then login on an IP change) to a mock firewall. MAB devices are never mapped,
-and Accounting-On from the switch logs out everything it had.
+Enforcement has two layers. Bridge VLAN membership puts the port in its VLAN. A netdev ingress chain on
+each port drops everything except EAPOL until a MAC is authorized, then jumps to the session's ACL.
+DHCP snooping picks up the IP for accounting.
+
+### FreeRADIUS policy
+
+`nac render` turns `policy/nac.yaml` into clients, users, the MAB allowlist and an unlang policy
+([2.9](PROJECT_SPEC.md#29-radius-policy-and-attributes)), checked against golden files in
+`tests/golden`. EAP-TLS checks the CRL. PEAP sends back the inner user name, so accounting says
+`alice` instead of `anonymous@nac.test`. Message-Authenticator goes first in every request and reply
+(the BlastRADIUS fix).
+
+### CoA quarantine
+
+An alert posts an IP to the playbook ([flow H](PROJECT_SPEC.md#27-authentication-flows-step-by-step)).
+The playbook asks useridd which RADIUS session has that IP, adds the MAC to a quarantine list, and sends
+the switch a CoA with Filter-Id QUARANTINE. The host keeps its IP but can only reach DHCP, DNS and the
+remediation portal. FreeRADIUS checks the list on every Accept, so reauthenticating doesn't get the
+host out. Release takes the MAC off the list and sends a CoA reauthenticate.
+
+### User-ID
+
+useridd tails both servers' accounting logs and tracks sessions by Acct-Session-Id
+([flow I](PROJECT_SPEC.md#27-authentication-flows-step-by-step)). It posts PAN-OS `uid-message` XML to
+a mock firewall: a login once a session has a user and an IP, logout then login when the IP changes, a
+logout on Stop. MAB devices never get mapped. When the switch restarts and sends Accounting-On,
+everything it had is logged out.
 
 ## Quick start
 
@@ -241,23 +251,29 @@ the latest CI report is in [docs/scenarios.md](docs/scenarios.md).
 
 ## Design decisions
 
-**A custom authenticator instead of hostapd.** hostapd's wired mode expects one station per port and
-has no MAB fallback, no authentication order and no per-port VLAN assignment for wired ports. It would
-still need a port manager next to it, and that port manager is the interesting part (what IOS calls
-the authentication manager), so nacd is that part written out.
+### My own authenticator instead of hostapd
 
-**netdev chains instead of a bridge table.** The WSL2 kernel has no nftables bridge family
-(`CONFIG_NF_TABLES_BRIDGE` is not set in 6.6 or 6.18), so sw1 filters with one netdev ingress chain
-per access port plus bridge VLAN membership. That also runs unchanged on the CI runner.
+hostapd's wired mode expects one station per port and has no MAB fallback, no authentication order and
+no VLAN assignment for wired ports. I'd still need a port manager next to it, and the port manager is
+the part worth learning (IOS calls it the authentication manager). So nacd is that part.
 
-**Quarantine is an ACL, not a VLAN.** A VLAN change means a new IP, and the endpoint doesn't know it
-should ask for one. An ACL by Filter-Id changes what the session can reach while the IP stays put, so
-the quarantine applies in tens of milliseconds and the user can still reach the portal.
+### netdev chains instead of a bridge table
 
-**The critical VLAN fails open, on purpose and narrowly.** With both RADIUS servers dead, new logins
-get VLAN 50 so the business keeps running, but core only lets VLAN 50 reach the app server's two
-ports. Status-Server probes every 10 s notice a server coming back, and every critical session is
-reinitialized into its real policy.
+The WSL2 kernel ships without the nftables bridge family (`CONFIG_NF_TABLES_BRIDGE` is off in both 6.6
+and 6.18). sw1 filters with a netdev ingress chain per access port plus bridge VLAN membership instead,
+and the same setup runs unchanged on the CI runner.
+
+### Quarantine is an ACL, not a VLAN
+
+Moving a host to another VLAN means it needs a new IP, and the host has no idea it should ask. A
+Filter-Id ACL changes what the session can reach and leaves the IP alone. It applies in tens of
+milliseconds, and the user can still open the portal.
+
+### The critical VLAN fails open, narrowly
+
+With both RADIUS servers down, new logins get VLAN 50 so people can keep working. Core only lets VLAN
+50 reach two ports on the app server. Status-Server probes every 10 s notice when a server is back, and
+every critical session is reinitialized into its real policy.
 
 ## Mapping to Cisco ISE, Aruba ClearPass and Palo Alto
 
@@ -276,32 +292,34 @@ checked against vendor docs.
 
 ## What I learned
 
-1. FreeRADIUS 3.2.5 won't reload a CRL faster than every 5 minutes. I set
-   `ca_path_reload_interval = 10` so a new CRL would load within seconds. FreeRADIUS 3.2.5 quietly raises anything under 300 to 300
-   (`src/main/tls.c`), and the EAP module ignores HUP. S13 caught it: a revoked laptop got back in 15 s
-   after revocation. `scripts/revoke.sh` now restarts FreeRADIUS on each server, one at a time.
-2. wpa_supplicant is strict about EAP-Success. In the critical VLAN the switch sends EAP-Success
-   with no method in between, and wpa_supplicant 2.10 logs that as a failure unless the network has
-   `phase1="allow_canned_success=1"`. A second problem showed up in the same scenario: after a
-   reauthentication that moves the VLAN, wpa_cli never reports CONNECTED again, so the host kept its
-   old IP. The endpoints now watch the supplicant log for every `CTRL-EVENT-EAP-SUCCESS` and renew
-   their lease, and only release it when the renew gets no answer. My first version released every
-   time, which left a short gap with no address on each reauth; CI caught that in S10.
-3. PEAP accounting shows "anonymous" unless the server fixes it. The Access-Accept has to carry the inner user name,
-   exactly once, or the switch accounts for `anonymous@nac.test` and the firewall maps the wrong user.
-   The stock FreeRADIUS post-auth guard does this; removing it gave two User-Name attributes.
-4. CI found two bugs my laptop never showed. On the runner, OpenSSL 3.0 prints `CN = NAC Lab CA` where 3.5
-   prints `CN=NAC Lab CA`, and a rotated log file got the same inode number as the old one, which
-   fooled the log tailer into resuming mid-file. Both were fixed with a test for each.
+1. FreeRADIUS 3.2.5 won't reload a CRL faster than every 5 minutes. I'd set
+   `ca_path_reload_interval = 10` so a new CRL would load in seconds, but anything under 300 gets
+   raised to 300 (`src/main/tls.c`, with only a debug-level log line), and the EAP module ignores
+   HUP. S13 caught it when a revoked laptop got back in 15 s after revocation. `scripts/revoke.sh` now
+   restarts FreeRADIUS on each server, one at a time.
+2. wpa_supplicant 2.10 is picky about EAP-Success. In the critical VLAN the switch sends one with no
+   EAP method before it, and the supplicant logs that as a failure unless the network block has
+   `phase1="allow_canned_success=1"`. Then a second problem: after a reauth that moves the VLAN,
+   wpa_cli never reports CONNECTED again, so the host kept its old IP. The hosts now watch the
+   supplicant log for `CTRL-EVENT-EAP-SUCCESS` and renew their lease, releasing it only when the renew
+   gets no answer. My first version released every time, which dropped the address for a moment on
+   every reauth. CI caught that one in S10.
+3. PEAP accounting says "anonymous" unless the server fixes it. The Access-Accept has to carry the
+   inner user name, exactly once, or the switch accounts for `anonymous@nac.test` and the firewall maps
+   the wrong user. FreeRADIUS's stock post-auth guard handles it; taking it out gave me two User-Name
+   attributes.
+4. CI found bugs my laptop never showed. The runner's OpenSSL 3.0 prints `CN = NAC Lab CA` where 3.5
+   prints `CN=NAC Lab CA`. A rotated log file got the old file's inode number back, and the log
+   tailer resumed in the middle of it. Each fix has a test now.
 
-Section 2.11 of PROJECT_SPEC.md lists all 51 watch-outs found while planning and building.
+PROJECT_SPEC.md section 2.11 has all 51 watch-outs from planning and building.
 
 ## Limits
 
 1. No MACsec: the WSL2 kernel doesn't have it.
 2. Single-host ports only (one device per port). No multi-domain voice VLAN.
-3. The firewall is a mock that accepts the documented PAN-OS XML; pointing useridd at a real one is
-   a URL and a key.
+3. The firewall is a mock that accepts the documented PAN-OS XML. Pointing useridd at a real one
+   takes a URL and an API key.
 4. Lab secrets live in flat files under `build/secrets`, and the PKI is rebuilt on every deploy.
 5. IPv4 only.
 6. Revocation reaches FreeRADIUS by restarting it (see above), not by OCSP.
