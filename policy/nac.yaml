@@ -1,0 +1,94 @@
+# NAC policy as code. `nac render` turns this into:
+#   build/radius/   FreeRADIUS data: clients.conf, users, authorized_macs, policy.d/nac
+#   build/sw1/      nacd.yaml for the access switch
+#   build/hosts/    wpa_supplicant.conf files for the endpoints
+# Secrets (RADIUS and CoA shared secrets, lab user passwords) are NOT here.
+# `make secrets` generates them into build/secrets/, which is gitignored.
+version: 1
+domain: nac.test
+
+vlans:
+  MGMT:       {id: 10, subnet: 10.80.10.0/24}
+  CORP:       {id: 20, subnet: 10.80.20.0/24}
+  GUEST:      {id: 30, subnet: 10.80.30.0/24}
+  IOT:        {id: 40, subnet: 10.80.40.0/24}
+  CRITICAL:   {id: 50, subnet: 10.80.50.0/24}
+  QUARANTINE: {id: 99, subnet: 10.80.99.0/24}
+
+# Port ACLs the switch can apply when RADIUS (or a CoA) sends Filter-Id.
+# ARP is always allowed. DHCP and DNS are not implicit (see watch-out W24).
+acls:
+  CONTRACTOR:
+    - {action: permit, proto: dhcp}
+    - {action: permit, proto: dns, dst: 10.80.20.1}
+    - {action: permit, proto: tcp, dst: 10.80.100.20, ports: [80]}
+    - {action: permit, proto: tcp, dst: 203.0.113.0/24, ports: [80, 443]}
+    - {action: deny, proto: ip}
+  IOT:
+    - {action: permit, proto: dhcp}
+    - {action: permit, proto: dns, dst: 10.80.40.1}
+    - {action: permit, proto: tcp, dst: 10.80.100.20, ports: [9100]}
+    - {action: deny, proto: ip}
+  QUARANTINE:
+    - {action: permit, proto: dhcp}
+    - {action: permit, proto: dns, dst: 10.80.20.1}
+    - {action: permit, proto: tcp, dst: 10.80.100.30, ports: [80]}
+    - {action: deny, proto: ip}
+
+radius:
+  servers:
+    - {name: radius1, address: 10.80.100.11}
+    - {name: radius2, address: 10.80.100.12}
+  server_cert_name: radius.nac.test      # one EAP certificate shared by both servers
+  timeout_s: 2
+  retries: 2
+  dead_tries: 1
+  deadtime_s: 60
+  probe_interval_s: 10
+
+switch:
+  name: sw1
+  mgmt_ip: 10.80.10.2
+  uplink: eth24
+  defaults:
+    order: [dot1x, mab]
+    access_vlan: CORP
+    guest_vlan: GUEST
+    critical_vlan: CRITICAL
+    auth_fail_vlan: null
+    mab_format: ietf
+  timers: {tx_period: 5, max_reauth_req: 2, supp_timeout: 10, max_req: 2, quiet_period: 15, interim: 300}
+  ports:
+    eth1: {nas_port: 1, endpoint: h1}
+    eth2: {nas_port: 2, endpoint: h2}
+    eth3: {nas_port: 3, endpoint: h3}
+    eth4: {nas_port: 4, endpoint: h4}
+    eth5: {nas_port: 5, endpoint: h5}
+  coa:
+    port: 3799
+    clients:
+      - {name: secops, address: 10.80.100.40}
+
+identity:
+  # PEAP-MSCHAPv2 lab accounts. Passwords come from build/secrets/user_<name>.
+  groups:
+    employees:   {vlan: CORP}
+    contractors: {vlan: CORP, acl: CONTRACTOR}
+  users:
+    alice: {group: employees}
+    bob:   {group: contractors}
+    carol: {group: employees, session_timeout: 60}     # short reauth timer for the demo
+  # EAP-TLS: first matching CN suffix wins; no match is a reject.
+  certificates:
+    - {cn_suffix: .corp.nac.test, vlan: CORP, class: corp-device}
+    - {cn_suffix: .iot.nac.test, vlan: IOT, acl: IOT, class: iot-device}
+  # MAB allowlist. Unknown MACs are rejected, and the switch puts them in GUEST.
+  mab:
+    - {mac: "02:00:00:00:00:33", name: printer-lobby, vlan: IOT, acl: IOT}
+
+endpoints:
+  h1: {mac: "02:00:00:00:00:11", supplicant: tls, cert: laptop1.corp.nac.test}
+  h2: {mac: "02:00:00:00:00:22", supplicant: peap, user: alice}
+  h3: {mac: "02:00:00:00:00:33", supplicant: none}
+  h4: {mac: "02:00:00:00:00:44", supplicant: none}
+  h5: {mac: "02:00:00:00:00:55", supplicant: tls, cert: laptop2.corp.nac.test}
