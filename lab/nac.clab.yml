@@ -1,0 +1,185 @@
+# NAC lab topology. Deploy from the repo root: sudo containerlab deploy -t lab/nac.clab.yml
+# Bind paths are relative to this file's directory (lab/), so build/ is ../build.
+name: nac
+
+mgmt:
+  network: nac-mgmt
+  ipv4-subnet: 172.20.25.0/24
+
+topology:
+  kinds:
+    linux:
+      sysctls:
+        # No IPv6: router solicitations would be the first frames a port sees,
+        # and the switch would start MAB on them.
+        net.ipv6.conf.all.disable_ipv6: 1
+        net.ipv6.conf.default.disable_ipv6: 1
+
+  nodes:
+    core:
+      kind: linux
+      image: naclab/node:latest
+      mgmt-ipv4: 172.20.25.10
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/core:/lab/node:ro
+      cmd: bash /lab/node/start.sh
+
+    sw1:
+      kind: linux
+      image: naclab/node:latest
+      mgmt-ipv4: 172.20.25.11
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/sw1:/lab/node:ro
+        - ../build/sw1:/lab/gen:ro
+      cmd: bash /lab/node/start.sh
+
+    dcsw:
+      kind: linux
+      image: naclab/node:latest
+      mgmt-ipv4: 172.20.25.12
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/dcsw:/lab/node:ro
+      cmd: bash /lab/node/start.sh
+
+    radius1:
+      kind: linux
+      image: naclab/radius:latest
+      mgmt-ipv4: 172.20.25.21
+      env:
+        LAB_NAME: radius1
+        LAB_ADDR: 10.80.100.11/24
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/radius:/lab/bin:ro
+        - raddb:/lab/raddb:ro
+        - ../build/radius:/lab/gen:ro
+        - ../build/pki/radius:/lab/pki:ro
+        - ../build/events:/var/log/freeradius/nac
+        - ../build/live:/lab/live:ro
+      cmd: bash /lab/bin/start.sh
+
+    radius2:
+      kind: linux
+      image: naclab/radius:latest
+      mgmt-ipv4: 172.20.25.22
+      env:
+        LAB_NAME: radius2
+        LAB_ADDR: 10.80.100.12/24
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/radius:/lab/bin:ro
+        - raddb:/lab/raddb:ro
+        - ../build/radius:/lab/gen:ro
+        - ../build/pki/radius:/lab/pki:ro
+        - ../build/events:/var/log/freeradius/nac
+        - ../build/live:/lab/live:ro
+      cmd: bash /lab/bin/start.sh
+
+    srv:
+      kind: linux
+      image: naclab/node:latest
+      mgmt-ipv4: 172.20.25.23
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/srv:/lab/node:ro
+      cmd: bash /lab/node/start.sh
+
+    secops:
+      kind: linux
+      image: naclab/node:latest
+      mgmt-ipv4: 172.20.25.24
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/secops:/lab/node:ro
+        - ../build/secrets:/lab/secrets:ro
+        - ../build/events:/lab/events:ro
+        - ../build/live:/lab/live
+        - ../build/tester:/lab/tester:ro
+        - ../build/pki/tester:/lab/pki:ro
+      cmd: bash /lab/node/start.sh
+
+    inet:
+      kind: linux
+      image: naclab/node:latest
+      mgmt-ipv4: 172.20.25.30
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/inet:/lab/node:ro
+      cmd: bash /lab/node/start.sh
+
+    h1:
+      kind: linux
+      image: naclab/node:latest
+      mgmt-ipv4: 172.20.25.41
+      env: {LAB_MAC: "02:00:00:00:00:11", LAB_CONF: laptop1.corp.nac.test}
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/host:/lab/bin:ro
+        - ../build/hosts/h1:/lab/conf:ro
+        - ../build/pki/hosts/h1:/lab/pki:ro
+      cmd: bash /lab/bin/start.sh
+
+    h2:
+      kind: linux
+      image: naclab/node:latest
+      mgmt-ipv4: 172.20.25.42
+      env: {LAB_MAC: "02:00:00:00:00:22", LAB_CONF: alice}
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/host:/lab/bin:ro
+        - ../build/hosts/h2:/lab/conf:ro
+        - ../build/pki/hosts/h2:/lab/pki:ro
+      cmd: bash /lab/bin/start.sh
+
+    h3:
+      kind: linux
+      image: naclab/node:latest
+      mgmt-ipv4: 172.20.25.43
+      env: {LAB_MAC: "02:00:00:00:00:33", LAB_CONF: none}
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/host:/lab/bin:ro
+        - ../build/hosts/h3:/lab/conf:ro
+        - ../build/pki/hosts/h3:/lab/pki:ro
+      cmd: bash /lab/bin/start.sh
+
+    h4:
+      kind: linux
+      image: naclab/node:latest
+      mgmt-ipv4: 172.20.25.44
+      env: {LAB_MAC: "02:00:00:00:00:44", LAB_CONF: none}
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/host:/lab/bin:ro
+        - ../build/hosts/h4:/lab/conf:ro
+        - ../build/pki/hosts/h4:/lab/pki:ro
+      cmd: bash /lab/bin/start.sh
+
+    h5:
+      kind: linux
+      image: naclab/node:latest
+      mgmt-ipv4: 172.20.25.45
+      env: {LAB_MAC: "02:00:00:00:00:55", LAB_CONF: laptop2.corp.nac.test}
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/host:/lab/bin:ro
+        - ../build/hosts/h5:/lab/conf:ro
+        - ../build/pki/hosts/h5:/lab/pki:ro
+      cmd: bash /lab/bin/start.sh
+
+  links:
+    - endpoints: ["sw1:eth24", "core:eth1"]
+    - endpoints: ["sw1:eth1", "h1:eth1"]
+    - endpoints: ["sw1:eth2", "h2:eth1"]
+    - endpoints: ["sw1:eth3", "h3:eth1"]
+    - endpoints: ["sw1:eth4", "h4:eth1"]
+    - endpoints: ["sw1:eth5", "h5:eth1"]
+    - endpoints: ["core:eth2", "dcsw:eth1"]
+    - endpoints: ["dcsw:eth2", "radius1:eth1"]
+    - endpoints: ["dcsw:eth3", "radius2:eth1"]
+    - endpoints: ["dcsw:eth4", "srv:eth1"]
+    - endpoints: ["dcsw:eth5", "secops:eth1"]
+    - endpoints: ["core:eth3", "inet:eth1"]

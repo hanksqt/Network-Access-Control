@@ -1,0 +1,41 @@
+# core: what each VLAN may reach (PROJECT_SPEC.md 2.6). Loaded by start.sh.
+table inet core
+delete table inet core
+table inet core {
+	set user_vlans {
+		type ifname
+		elements = { "eth1.20", "eth1.30", "eth1.40", "eth1.50", "eth1.99" }
+	}
+
+	chain input {
+		type filter hook input priority 0; policy drop;
+		ct state established,related accept
+		iif lo accept
+		meta l4proto icmp accept
+		iifname @user_vlans udp dport 67 accept
+		iifname @user_vlans meta l4proto { tcp, udp } th dport 53 accept
+		counter drop
+	}
+
+	chain forward {
+		type filter hook forward priority 0; policy drop;
+		ct state established,related accept
+
+		# MGMT 10: the switch to the RADIUS servers, CoA from secops to the switch (W33).
+		ip saddr 10.80.10.2 ip daddr { 10.80.100.11, 10.80.100.12 } udp dport { 1812, 1813 } accept
+		ip saddr 10.80.100.40 ip daddr 10.80.10.2 udp dport 3799 accept
+
+		# CORP 20: everything (contractors are limited by their port ACL).
+		iifname "eth1.20" accept
+		# GUEST 30: the internet only.
+		iifname "eth1.30" ip daddr 203.0.113.0/24 accept
+		# IOT 40: the print server.
+		iifname "eth1.40" ip daddr 10.80.100.20 tcp dport 9100 accept
+		# CRITICAL 50: the app and the print server.
+		iifname "eth1.50" ip daddr 10.80.100.20 tcp dport { 80, 9100 } accept
+		# QUARANTINE 99: the remediation portal.
+		iifname "eth1.99" ip daddr 10.80.100.30 tcp dport 80 accept
+
+		counter drop
+	}
+}

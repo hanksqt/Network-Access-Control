@@ -1,11 +1,17 @@
 """Port enforcement: nftables netdev chains and bridge VLAN membership (PROJECT_SPEC.md phase 9, W1).
 
-compile_acl is pure and also used by `nac lint` (phase 5).
+compile_acl, base_ruleset and port_rules are pure (compile_acl is also used by `nac lint`);
+Enforcer runs the commands through an injected runner.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import json
+import re
+from collections.abc import Callable
+
+from nac.radius.packet import mac_colon
 
 ACTIONS = {"permit": "accept", "deny": "counter drop"}
 PROTOS = ("dhcp", "dns", "tcp", "udp", "icmp", "ip")
@@ -82,3 +88,114 @@ def compile_acl(rules: object, name: str = "acl") -> list[str]:
     lines += [compile_rule(rule, f"{name} rule {i + 1}") for i, rule in enumerate(rules)]
     lines.append("counter drop")
     return lines
+
+
+# Ruleset text (pure).
+
+TABLE = "netdev nac"
+_NAME = re.compile(r"[A-Za-z0-9_.-]{1,15}")
+_ACL_NAME = re.compile(r"[A-Za-z0-9_-]{1,32}")
+
+
+def _check_port(port: str) -> str:
+    if not isinstance(port, str) or not _NAME.fullmatch(port):
+        raise ValueError(f"bad port name {port!r}")
+    return port
+
+
+def _check_acl_name(name: str) -> str:
+    if not isinstance(name, str) or not _ACL_NAME.fullmatch(name):
+        raise ValueError(f"bad ACL name {name!r}")
+    return name
+
+
+def base_ruleset(ports: list[str], acls: dict[str, list]) -> str:
+    """`table netdev nac` replaced in one transaction (declare, delete, define): one chain per ACL and
+    one ingress chain per access port that passes EAPOL and drops everything else (W1)."""
+    lines = [f"table {TABLE}", f"delete table {TABLE}", f"table {TABLE} {{"]
+    for name, rules in acls.items():
+        lines.append(f"\tchain acl_{_check_acl_name(name)} {{")
+        lines += [f"\t\t{rule}" for rule in compile_acl(rules, name)]
+        lines.append("\t}")
+    for port in ports:
+        lines.append(f"\tchain p_{_check_port(port)} {{")
+        lines.append(f'\t\ttype filter hook ingress device "{port}" priority 0; policy drop;')
+        lines.append("\t\tether type 0x888e accept")
+        lines.append("\t\tcounter drop")
+        lines.append("\t}")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def port_rules(port: str, mac: str | None, acl: str | None) -> str:
+    """Rewrite one port chain: EAPOL, then the authorized MAC (accept, or jump to its ACL), then drop."""
+    chain = f"{TABLE} p_{_check_port(port)}"
+    lines = [f"flush chain {chain}", f"add rule {chain} ether type 0x888e accept"]
+    if mac is not None:
+        verdict = f"jump acl_{_check_acl_name(acl)}" if acl is not None else "accept"
+        lines.append(f"add rule {chain} ether saddr {mac_colon(mac)} {verdict}")
+    lines.append(f"add rule {chain} counter drop")
+    return "\n".join(lines) + "\n"
+
+
+# The enforcer: runs nft, bridge and ip through an injected runner(cmd, stdin=None) -> stdout.
+
+Runner = Callable[..., str]
+
+
+class Enforcer:
+    def __init__(self, runner: Runner):
+        self.run = runner
+        self.ports: list[str] = []
+        self.acls: frozenset[str] = frozenset()
+        self.vlans: dict[str, int] = {}
+
+    def init(self, ports: list[str], acls: dict[str, list]) -> None:
+        """Close every port, then remove VLANs an earlier nacd run left on the access ports."""
+        self.ports = [_check_port(p) for p in ports]
+        self.acls = frozenset(acls)
+        self.vlans = {}
+        self.run(["nft", "-f", "-"], stdin=base_ruleset(self.ports, acls))
+        for entry in json.loads(self.run(["bridge", "-j", "vlan", "show"]) or "[]"):
+            port = entry.get("ifname")
+            if port not in self.ports:
+                continue
+            for v in entry.get("vlans", []):
+                for vid in range(int(v["vlan"]), int(v.get("vlanEnd", v["vlan"])) + 1):
+                    self.run(["bridge", "vlan", "del", "dev", port, "vid", str(vid)])
+
+    def apply(self, port: str, vlan: int, acl: str | None, mac: str) -> None:
+        """Chain first, then the VLAN (old one out, new one in), then forget what the FDB learned."""
+        if port not in self.ports:
+            raise ValueError(f"{port} is not an access port")
+        if isinstance(vlan, bool) or not isinstance(vlan, int) or not 1 <= vlan <= 4094:
+            raise ValueError(f"bad VLAN {vlan!r}")
+        if acl is not None and acl not in self.acls:
+            raise ValueError(f"unknown ACL {acl!r}")
+        self.run(["nft", "-f", "-"], stdin=port_rules(port, mac, acl))
+        old = self.vlans.get(port)
+        if old == vlan:
+            return
+        if old is not None:
+            self.run(["bridge", "vlan", "del", "dev", port, "vid", str(old)])
+        self.run(["bridge", "vlan", "add", "dev", port, "vid", str(vlan), "pvid", "untagged"])
+        self.vlans[port] = vlan
+        self._flush_fdb(port)
+
+    def clear(self, port: str) -> None:
+        if port not in self.ports:
+            raise ValueError(f"{port} is not an access port")
+        self.run(["nft", "-f", "-"], stdin=port_rules(port, None, None))
+        old = self.vlans.pop(port, None)
+        if old is not None:
+            self.run(["bridge", "vlan", "del", "dev", port, "vid", str(old)])
+        self._flush_fdb(port)
+
+    def bounce(self, port: str, down: bool) -> None:
+        if port not in self.ports:
+            raise ValueError(f"{port} is not an access port")
+        self.run(["ip", "link", "set", "dev", port, "down" if down else "up"])
+
+    def _flush_fdb(self, port: str) -> None:
+        # `bridge fdb flush` isn't in iproute2 6.1 (noble); this is.
+        self.run(["ip", "link", "set", "dev", port, "type", "bridge_slave", "fdb_flush"])
