@@ -3,6 +3,8 @@ VENV := .venv
 PY := $(VENV)/bin/python
 NAC := $(VENV)/bin/nac
 GROUP ?= core
+# Containerlab is setuid for clab_admins members: `make up SUDO=` runs it without sudo.
+SUDO ?= sudo
 SHELL_SCRIPTS = $(wildcard scripts/*.sh lab/common.sh lab/nodes/*/*.sh lab/nodes/radius/quarantine-check)
 
 .DEFAULT_GOAL := help
@@ -47,14 +49,14 @@ images: ## Build naclab/node and naclab/radius
 	docker build -t naclab/radius:latest -f images/radius/Dockerfile .
 
 spike: ## Phase 2 data-plane spike: deploy, check, destroy (sudo)
-	sudo containerlab deploy -t lab/spike.clab.yml --reconfigure
-	bash scripts/spike.sh; rc=$$?; sudo containerlab destroy -t lab/spike.clab.yml --cleanup; exit $$rc
+	$(SUDO) containerlab deploy -t lab/spike.clab.yml --reconfigure
+	bash scripts/spike.sh; rc=$$?; $(SUDO) containerlab destroy -t lab/spike.clab.yml --cleanup; exit $$rc
 
 radius-only: build ## Phase 6 FreeRADIUS-only lab and self-test (sudo)
 	bash scripts/radius_only.sh
 
 up: build ## Deploy the full lab and wait for every node (sudo)
-	sudo containerlab deploy -t lab/nac.clab.yml --reconfigure
+	$(SUDO) containerlab deploy -t lab/nac.clab.yml --reconfigure
 	bash scripts/wait_lab.sh 240
 
 smoke: ## Default port states, DHCP and reachability
@@ -67,7 +69,7 @@ sessions: ## Show the switch's port sessions
 	curl -s http://172.20.25.11:9200/sessions | python3 -m json.tool
 
 destroy: ## Destroy the full lab (sudo)
-	sudo containerlab destroy -t lab/nac.clab.yml --cleanup
+	$(SUDO) containerlab destroy -t lab/nac.clab.yml --cleanup
 
 redeploy: destroy up ## Destroy, then deploy again
 

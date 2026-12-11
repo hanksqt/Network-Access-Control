@@ -1,0 +1,26 @@
+# Phase 2 data-plane spike: one switch, one host, one link. `make spike` deploys, checks, destroys.
+name: nacspike
+
+mgmt:
+  network: nacspike-mgmt
+  ipv4-subnet: 172.20.26.0/24
+
+topology:
+  kinds:
+    linux:
+      sysctls:
+        net.ipv6.conf.all.disable_ipv6: 1
+        net.ipv6.conf.default.disable_ipv6: 1
+
+  nodes:
+    sw:
+      kind: linux
+      image: naclab/node:latest
+      cmd: sleep infinity
+    h:
+      kind: linux
+      image: naclab/node:latest
+      cmd: sleep infinity
+
+  links:
+    - endpoints: ["sw:eth1", "h:eth1"]

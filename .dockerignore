@@ -1,0 +1,9 @@
+# Keep secrets, keys and local state out of every build context.
+.git
+.venv
+build
+pki/out
+reports
+lab/clab-*
+CLAUDE.md
+**/__pycache__
