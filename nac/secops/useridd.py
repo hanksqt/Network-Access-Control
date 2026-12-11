@@ -184,30 +184,41 @@ class Tracker:
         return {mac: dict(rec) for mac, rec in self._auth.items()}
 
 
+HEAD_BYTES = 64
+
+
 class Tailer:
-    """Follows log files: keeps offsets, holds back a partial last line, starts over on rotation."""
+    """Follows log files: keeps offsets, holds back a partial last line, starts over on rotation.
+
+    A file counts as new when its device or inode changed, it shrank, or its first bytes differ
+    from the ones already read: an inode number can be reused by the next file (seen on CI).
+    """
 
     def __init__(self, paths: list[str]):
-        self.state: dict[str, tuple[int, int, str]] = {p: (-1, 0, "") for p in paths}  # inode, offset, partial
+        # path -> ((device, inode), offset, partial line, first bytes read)
+        self.state: dict[str, tuple[tuple[int, int], int, str, bytes]] = {p: ((-1, -1), 0, "", b"") for p in paths}
 
     def poll(self) -> list[str]:
         lines: list[str] = []
-        for path, (inode, offset, partial) in self.state.items():
+        for path, (ident, offset, partial, head) in self.state.items():
             try:
-                st = os.stat(path)
+                with open(path, "rb") as fh:
+                    st = os.fstat(fh.fileno())
+                    if (st.st_dev, st.st_ino) != ident or st.st_size < offset or fh.read(len(head)) != head:
+                        ident, offset, partial, head = (st.st_dev, st.st_ino), 0, "", b""
+                    if st.st_size > offset:
+                        fh.seek(offset)
+                        data = fh.read(st.st_size - offset)
+                        if len(head) < HEAD_BYTES:
+                            fh.seek(0)
+                            head = fh.read(min(HEAD_BYTES, offset + len(data)))
+                        offset += len(data)
+                        text = partial + data.decode("utf-8", errors="replace")
+                        *complete, partial = text.split("\n")
+                        lines += [line for line in complete if line]
             except OSError:
                 continue
-            if st.st_ino != inode or st.st_size < offset:
-                inode, offset, partial = st.st_ino, 0, ""
-            if st.st_size > offset:
-                with open(path, "rb") as fh:
-                    fh.seek(offset)
-                    data = fh.read(st.st_size - offset)
-                offset += len(data)
-                text = partial + data.decode("utf-8", errors="replace")
-                *complete, partial = text.split("\n")
-                lines += [line for line in complete if line]
-            self.state[path] = (inode, offset, partial)
+            self.state[path] = (ident, offset, partial, head)
         return lines
 
 

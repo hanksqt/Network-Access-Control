@@ -96,12 +96,19 @@ def run_coa(args: argparse.Namespace) -> int:
 
 
 def _write_atomic(path: Path, text: str, mode: int = 0o644) -> None:
-    """Replace the file in one rename; readable by FreeRADIUS (freerad) through the bind mount."""
+    """Replace the file in one rename; readable by FreeRADIUS (freerad) through the bind mount, and owned
+    like the file it replaces (or its directory), so secops running as root leaves no root files in build/."""
+    owner = path if path.exists() else path.parent
+    st = owner.stat()
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(text)
         os.chmod(tmp, mode)
+        try:
+            os.chown(tmp, st.st_uid, st.st_gid)
+        except PermissionError:
+            pass  # not root and a different owner: keep our own
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

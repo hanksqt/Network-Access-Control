@@ -14,8 +14,9 @@ eap {
 		# CA plus a link to the bind-mounted CRL, hashed by `openssl rehash` (W16).
 		ca_path = ${certdir}/nac/ca
 		check_crl = yes
-		# Re-read ca_path every 10 s so a reissued CRL bites without a restart (W15). Default 0 = never.
-		ca_path_reload_interval = 10
+		# Re-read ca_path (the CRL) every 300 s, the lowest 3.2.5 accepts: it raises smaller values to
+		# 300 (src/main/tls.c). Default 0 = never. scripts/revoke.sh restarts FreeRADIUS instead (W15).
+		ca_path_reload_interval = 300
 		cipher_list = "DEFAULT"
 		cipher_server_preference = no
 		# TLS 1.3 for EAP is off by default in wpa_supplicant 2.10 (W23).

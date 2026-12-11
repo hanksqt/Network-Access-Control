@@ -1,0 +1,206 @@
+# Lab scenarios. `nac lab scenarios --group core` runs every scenario in that group,
+# in file order, and writes reports/scenarios.md. Steps are defined in
+# nac/labctl/runner.py (step_<name>). Hosts: h1 EAP-TLS laptop, h2 PEAP user,
+# h3 printer (MAB), h4 unknown device, h5 the "bad certificate" laptop.
+scenarios:
+  - id: S01
+    group: core
+    title: RADIUS servers answer before the switch is involved (eapol_test, radclient)
+    steps:
+      - sh: {node: secops, cmd: "nac radius-selftest --server 10.80.100.11 --events /lab/events/radius1.log", contains: "SELFTEST PASS", timeout: 180}
+      - sh: {node: secops, cmd: "nac radius-selftest --server 10.80.100.12 --events /lab/events/radius2.log", contains: "SELFTEST PASS", timeout: 180}
+
+  - id: S02
+    group: core
+    title: EAP-TLS laptop lands in CORP and reaches the app
+    steps:
+      - session: {host: h1, state: authorized, method: dot1x, vlan: 20, acl: null, within: 20}
+      - ip: {host: h1, subnet: 10.80.20.0/24}
+      - reach: {from: h1, url: "http://10.80.100.20/", expect: ok}
+
+  - id: S03
+    group: core
+    title: PEAP employee (alice) lands in CORP, real name in accounting despite anonymous outer identity
+    steps:
+      - supplicant: {host: h2, conf: alice}
+      - session: {host: h2, state: authorized, method: dot1x, vlan: 20, acl: null, within: 20}
+      - ip: {host: h2, subnet: 10.80.20.0/24}
+      - reach: {from: h2, url: "http://10.80.100.20/", expect: ok}
+      - reach: {from: h2, url: "http://203.0.113.10/", expect: ok}
+      - mapping: {host: h2, user: "nac\\alice"}
+
+  - id: S04
+    group: core
+    title: PEAP contractor (bob) gets CORP plus the CONTRACTOR ACL
+    steps:
+      - supplicant: {host: h2, conf: bob}
+      - session: {host: h2, state: authorized, method: dot1x, vlan: 20, acl: CONTRACTOR, within: 25}
+      - ip: {host: h2, subnet: 10.80.20.0/24}
+      - reach: {from: h2, url: "http://10.80.100.20/", expect: ok}
+      - reach: {from: h2, url: "http://10.80.100.30/", expect: blocked}
+      - reach: {from: h2, url: "http://10.80.100.20:9100/", expect: blocked}
+      - mapping: {host: h2, user: "nac\\bob"}
+
+  - id: S05
+    group: core
+    title: Wrong password is rejected, port held, no address
+    steps:
+      - supplicant: {host: h2, conf: eve}
+      - session: {host: h2, state: held, within: 25}
+      - log: {node: radius1, contains: "auth|Access-Reject|anonymous@nac.test"}
+    cleanup:
+      - supplicant: {host: h2, conf: alice}
+
+  - id: S06
+    group: core
+    title: Printer without a supplicant gets in by MAB into IOT with the IOT ACL
+    steps:
+      - session: {host: h3, state: authorized, method: mab, vlan: 40, acl: IOT, within: 30}
+      - ip: {host: h3, subnet: 10.80.40.0/24}
+      - reach: {from: h3, url: "http://10.80.100.20:9100/", expect: ok}
+      - reach: {from: h3, url: "http://10.80.100.20/", expect: blocked}
+
+  - id: S07
+    group: core
+    title: Unknown device fails MAB and lands in GUEST (internet only)
+    steps:
+      - session: {host: h4, state: authorized, method: guest, vlan: 30, within: 30}
+      - ip: {host: h4, subnet: 10.80.30.0/24}
+      - reach: {from: h4, url: "http://203.0.113.10/", expect: ok}
+      - reach: {from: h4, url: "http://10.80.100.20/", expect: blocked}
+
+  - id: S08
+    group: core
+    title: Revoked, expired, wrong-EKU and rogue-CA certificates are all refused
+    steps:
+      - supplicant: {host: h5, conf: laptop2.corp.nac.test}
+      - session: {host: h5, state: held, within: 25}
+      - log: {node: radius1, contains: "auth|Access-Reject|host/laptop2.corp.nac.test"}
+      - supplicant: {host: h5, conf: laptop3.corp.nac.test}
+      - log: {node: radius1, contains: "auth|Access-Reject|host/laptop3.corp.nac.test", timeout: 40}
+      - supplicant: {host: h5, conf: laptop4.corp.nac.test}
+      - log: {node: radius1, contains: "auth|Access-Reject|host/laptop4.corp.nac.test", timeout: 40}
+      - supplicant: {host: h5, conf: rogue.corp.nac.test}
+      - log: {node: radius1, contains: "auth|Access-Reject|host/rogue.corp.nac.test", timeout: 40}
+      - no_ip: {host: h5, wait: 2}
+
+  - id: S09
+    group: core
+    title: Single-host port drops a second MAC (spoofing attempt)
+    steps:
+      - session: {host: h1, state: authorized, method: dot1x}
+      - sh: {node: h1, cmd: "ip link add link eth1 name spoof0 address 02:00:00:00:66:66 type macvlan && ip link set spoof0 up && ip addr add 10.80.20.250/24 dev spoof0 && ! ping -c 2 -W 1 -I spoof0 10.80.20.1"}
+      - event: {host: h1, event: violation}
+      - reach: {from: h1, url: "http://10.80.100.20/", expect: ok}
+    cleanup:
+      - sh: {node: h1, cmd: "ip link del spoof0 || true"}
+
+  - id: S10
+    group: core
+    title: Quarantine from an alert (CoA Filter-Id), persists across re-auth, then release
+    setup:
+      - supplicant: {host: h2, conf: alice}
+      - session: {host: h2, state: authorized, method: dot1x, acl: null}
+      - ip: {host: h2, subnet: 10.80.20.0/24}
+    steps:
+      - alert: {host: h2, reason: "lab: C2 beacon"}
+      - session: {host: h2, acl: QUARANTINE, within: 5}
+      - reach: {from: h2, url: "http://10.80.100.30/", expect: ok}
+      - reach: {from: h2, url: "http://10.80.100.20/", expect: blocked}
+      - reach: {from: h2, url: "http://203.0.113.10/", expect: blocked}
+      - coa: {host: h2, args: "--command reauthenticate"}
+      - sleep: {seconds: 3}
+      - session: {host: h2, state: authorized, acl: QUARANTINE, within: 20}
+      - release: {host: h2}
+      - session: {host: h2, state: authorized, acl: null, within: 20}
+      - reach: {from: h2, url: "http://10.80.100.20/", expect: ok}
+
+  - id: S11
+    group: core
+    title: CoA Disconnect restarts the session; the supplicant gets back in
+    steps:
+      - coa: {host: h1, args: "--disconnect", expect: "Disconnect-ACK"}
+      - event: {host: h1, event: cleared}
+      - session: {host: h1, state: authorized, method: dot1x, vlan: 20, within: 25}
+
+  - id: S12
+    group: core
+    title: CoA for a session that doesn't exist gets a NAK 503
+    steps:
+      - sh: {node: secops, cmd: "nac coa --nas 10.80.10.2 --mac 02:00:00:00:99:99 --filter-id QUARANTINE", contains: "CoA-NAK error 503"}
+
+  - id: S13
+    group: core
+    title: Runtime revocation only bites at the next authentication
+    setup:
+      - supplicant: {host: h5, conf: laptop5.corp.nac.test}
+      - session: {host: h5, state: authorized, method: dot1x, vlan: 20, within: 30}
+    steps:
+      - revoke: {cn: laptop5.corp.nac.test}
+      - sleep: {seconds: 15}
+      - session: {host: h5, state: authorized, method: dot1x}
+      - coa: {host: h5, args: "--command reauthenticate"}
+      - session: {host: h5, state: held, within: 30}
+
+  - id: S14
+    group: core
+    title: radius1 down, sw1 marks it dead and fails over to radius2
+    steps:
+      - radius: {node: radius1, state: down}
+      - supplicant: {host: h2, conf: alice}
+      - session: {host: h2, state: authorized, method: dot1x, vlan: 20, within: 40}
+      - server: {name: radius1, alive: false}
+      - log: {node: radius2, contains: "auth|Access-Accept|anonymous@nac.test"}
+    cleanup:
+      - radius: {node: radius1, state: up}
+      - server: {name: radius1, alive: true, timeout: 30}
+
+  - id: S15
+    group: core
+    title: Both servers down, new logins land in CRITICAL, back to CORP when a server returns
+    steps:
+      - radius: {node: radius1, state: down}
+      - radius: {node: radius2, state: down}
+      - supplicant: {host: h2, conf: alice}
+      - session: {host: h2, state: authorized, method: critical, vlan: 50, within: 60}
+      - ip: {host: h2, subnet: 10.80.50.0/24, timeout: 40}
+      - reach: {from: h2, url: "http://10.80.100.20/", expect: ok}
+      - radius: {node: radius2, state: up}
+      - session: {host: h2, state: authorized, method: dot1x, vlan: 20, within: 60}
+      - ip: {host: h2, subnet: 10.80.20.0/24, timeout: 40}
+    cleanup:
+      - radius: {node: radius1, state: up}
+      - radius: {node: radius2, state: up}
+
+  - id: S16
+    group: core
+    title: BlastRADIUS hardening, an Access-Request without Message-Authenticator is dropped
+    steps:
+      - sh: {node: secops, cmd: "nac radius-selftest --server 10.80.100.11 --events /lab/events/radius1.log --only blastradius", contains: "DROPPED"}
+
+  - id: S17
+    group: slow
+    title: Session-Timeout 60 with Termination-Action reauthenticates without dropping the port
+    steps:
+      - supplicant: {host: h2, conf: carol}
+      - session: {host: h2, state: authorized, method: dot1x, within: 25}
+      - mark: {name: t0}
+      - sleep: {seconds: 75}
+      - event: {host: h2, event: reauth}
+      - session: {host: h2, state: authorized, method: dot1x}
+      - reach: {from: h2, url: "http://10.80.100.20/", expect: ok}
+    cleanup:
+      - supplicant: {host: h2, conf: alice}
+
+  - id: S18
+    group: slow
+    title: Logoff closes the port and removes the User-ID mapping (Accounting Stop)
+    steps:
+      - supplicant: {host: h2, conf: alice}
+      - mapping: {host: h2, user: "nac\\alice"}
+      - sh: {node: h2, cmd: "wpa_cli -i eth1 logoff"}
+      - session: {host: h2, state: connecting, within: 10}
+      - mapping: {host: h2, user: null}
+      - reach: {from: h2, url: "http://10.80.100.20/", expect: blocked}
+    cleanup:
+      - sh: {node: h2, cmd: "wpa_cli -i eth1 logon"}

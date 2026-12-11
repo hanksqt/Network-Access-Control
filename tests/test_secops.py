@@ -198,6 +198,18 @@ def test_quarantine_list_add_remove_idempotent(tmp_path):
         q.add("not-a-mac")
 
 
+def test_rewrites_keep_the_owner_of_the_file_or_its_directory(tmp_path, monkeypatch):
+    # secops runs as root; files it leaves in build/live must stay the lab user's (make dirs touches them).
+    calls = []
+    monkeypatch.setattr(playbook.os, "chown", lambda path, uid, gid: calls.append((uid, gid)))
+    path = tmp_path / "quarantine"
+    path.write_text("")
+    playbook.QuarantineList(path).add("02:00:00:00:00:22")
+    playbook.record(tmp_path, {"id": "x1"})
+    st = tmp_path.stat()
+    assert calls == [(path.stat().st_uid, path.stat().st_gid), (st.st_uid, st.st_gid)]
+
+
 def test_record_writes_an_incident(tmp_path):
     incident = {"id": "20261210-120000-abcdef", "ip": "10.80.20.101", "timeline": []}
     path = playbook.record(tmp_path, incident)
@@ -330,6 +342,17 @@ def test_tailer_reads_complete_lines_only_and_follows_rotation(tmp_path):
     assert tail.poll() == ["acct|after-rotation"]
     log.write_text("x\n")  # truncated in place
     assert tail.poll() == ["x"]
+
+
+def test_tailer_spots_a_new_file_that_reuses_the_inode_and_is_already_longer(tmp_path):
+    # Seen on the CI runner: unlink, recreate, the filesystem hands back the same inode number, and the
+    # new file has grown past the old offset before the next poll. Size and inode alone can't tell.
+    log = tmp_path / "radius1.log"
+    log.write_text("acct|one\nacct|two\n")
+    tail = useridd.Tailer([str(log)])
+    assert tail.poll() == ["acct|one", "acct|two"]
+    log.write_text("acct|after-rotation\n")  # same inode, 20 bytes > offset 18
+    assert tail.poll() == ["acct|after-rotation"]
 
 
 def test_useridd_pushes_events_in_order(monkeypatch):

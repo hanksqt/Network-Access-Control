@@ -28,7 +28,7 @@ install -m 0640 -g freerad /lab/gen/authorized_macs "$RADDB/mods-config/files/au
 install -m 0640 -g freerad /lab/gen/policy.d/nac "$RADDB/policy.d/nac"
 
 # Certificates. ca/ holds the CA and a link to the bind-mounted CRL, so scripts/crl.sh updates
-# it in place and ca_path_reload_interval picks it up (W15, W16).
+# it in place: ca_path_reload_interval picks it up within 300 s, revoke.sh restarts at once (W15, W16).
 install -d -m 0750 -g freerad "$RADDB/certs/nac" "$RADDB/certs/nac/ca"
 install -m 0640 -g freerad /lab/pki/radius.nac.test.crt "$RADDB/certs/nac/server.crt"
 install -m 0640 -g freerad /lab/pki/radius.nac.test.key "$RADDB/certs/nac/server.key"

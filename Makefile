@@ -40,7 +40,7 @@ render: venv secrets ## Render FreeRADIUS data, nacd.yaml and supplicant configs
 dirs: ## Create every bind-mount source (W12, W43)
 	install -d build/hosts/h3 build/hosts/h4 build/pki/hosts/h3 build/pki/hosts/h4 build/live/incidents
 	install -d -m 0777 build/events
-	touch build/live/quarantine
+	test -e build/live/quarantine || touch build/live/quarantine
 
 build: pki render dirs ## Everything the lab mounts
 

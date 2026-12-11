@@ -128,7 +128,10 @@ def test_server_cert_profile(pki):
                           capture_output=True, text=True, check=True).stdout
     assert "DNS:radius.nac.test" in text
     assert "TLS Web Server Authentication" in text
-    assert "Issuer: CN=NAC Lab CA" in text
+    # -nameopt RFC2253 prints the same on OpenSSL 3.0 (noble, the CI runner) and 3.5 ("CN = x" vs "CN=x").
+    issuer = subprocess.run(["openssl", "x509", "-noout", "-issuer", "-nameopt", "RFC2253", "-in",
+                             pki / "certs/radius.nac.test.crt"], capture_output=True, text=True, check=True).stdout
+    assert issuer.strip() == "issuer=CN=NAC Lab CA"
 
 
 def test_ca_dates(pki):

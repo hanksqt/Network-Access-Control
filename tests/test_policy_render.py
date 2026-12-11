@@ -152,8 +152,11 @@ def test_rendered_supplicant_configs(pol, tmp_path):
     for line in ('anonymous_identity="anonymous@nac.test"', 'phase2="auth=MSCHAPV2"', "eap=PEAP",
                  'password="TestuseraliceSecret0001"', 'domain_match="radius.nac.test"', "ap_scan=0"):
         assert line in peap
+    # The critical VLAN's local EAP-Success comes with no method exchange; without this wpa_supplicant 2.10
+    # calls it EAP-FAILURE, never reports CONNECTED and never restarts DHCP in VLAN 50 (S15).
+    assert 'phase1="allow_canned_success=1"' in tls and 'phase1="allow_canned_success=1"' in peap
     tester = (tmp_path / "tester/laptop1.corp.nac.test.conf").read_text()
-    assert "ctrl_interface" not in tester and "ap_scan" not in tester
+    assert "ctrl_interface" not in tester and "ap_scan" not in tester and "phase1" not in tester
     assert "eap=TLS" in tester
 
 

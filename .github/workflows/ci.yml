@@ -32,3 +32,40 @@ jobs:
           rm -rf /tmp/golden
           .venv/bin/nac render --secrets tests/fixtures/secrets -o /tmp/golden
           diff -r /tmp/golden tests/golden
+
+  lab:
+    needs: unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Containerlab
+        run: bash -c "$(curl -sL https://get.containerlab.dev)" -- -v 0.83.0
+      - name: Preflight
+        run: bash scripts/preflight.sh
+      - name: Images
+        run: make images
+      - name: Deploy
+        run: make up
+      - name: Core scenarios
+        run: make scenarios GROUP=core
+      - name: Logs on failure
+        if: failure()
+        run: |
+          for n in sw1 radius1 radius2 secops h1 h2 h3 h4 h5; do
+            echo "::group::$n"; docker logs --tail 80 "clab-nac-$n" || true; echo "::endgroup::"
+          done
+          curl -s http://172.20.25.11:9200/state || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nac-reports
+          path: |
+            reports/
+            build/events/
+      - name: Destroy
+        if: always()
+        run: make destroy

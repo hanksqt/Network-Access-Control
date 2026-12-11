@@ -191,7 +191,11 @@ def render_supplicant(pol: dict, identity: str, password: str | None, tester: bo
                   f'\tanonymous_identity="{ANONYMOUS.format(domain=pol["domain"])}"',
                   f'\tpassword="{password}"', '\tphase2="auth=MSCHAPV2"']
     lines += [f'\tca_cert="{PKI_DIR}/nac-ca.crt"', f'\tdomain_match="{pol["radius"]["server_cert_name"]}"',
-              "\teapol_flags=0", "}"]
+              "\teapol_flags=0"]
+    if not tester:
+        # Accept the EAP-Success nacd sends for the critical VLAN without a method exchange (flow F).
+        lines.append('\tphase1="allow_canned_success=1"')
+    lines.append("}")
     return "\n".join(lines) + "\n"
 
 

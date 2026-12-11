@@ -28,6 +28,7 @@ NFT
 ip link set eth1 up
 udhcpc -f -i eth1 -t 3 -T 3 -A 5 -s /lab/bin/udhcpc.sh -p /run/udhcpc.pid >/var/log/udhcpc.log 2>&1 &
 bash /lab/bin/linkwatch.sh >/var/log/linkwatch.log 2>&1 &
+bash /lab/bin/authwatch.sh >/var/log/authwatch.log 2>&1 &
 if [[ "$LAB_CONF" != none ]]; then
   bash /lab/bin/supplicant.sh "$LAB_CONF"
 fi
