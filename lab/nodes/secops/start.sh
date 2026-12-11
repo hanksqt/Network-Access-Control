@@ -9,7 +9,7 @@ ip addr add 10.80.100.40/24 dev eth1
 ip link set eth1 up
 ip route add default via 10.80.100.1 dev eth1
 
-# The services come in phase 10; until then they exit and the node stays up.
+# useridd tails both servers' event logs; playbook sends CoA to nacd (10.80.10.2:3799) from 10.80.100.40.
 nac mockpan --key-file /lab/secrets/panos_api --port 8081 >/var/log/mockpan.log 2>&1 &
 nac useridd --logs /lab/events/radius1.log /lab/events/radius2.log --firewall http://127.0.0.1:8081/api/ \
   --key-file /lab/secrets/panos_api --port 8080 >/var/log/useridd.log 2>&1 &
