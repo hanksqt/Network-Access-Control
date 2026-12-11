@@ -1,0 +1,47 @@
+# Phase 6: FreeRADIUS on its own. radius1 and secops on one link, same binds as the full lab.
+# `make radius-only` deploys it, runs the self-test and destroys it.
+name: nacradius
+
+mgmt:
+  network: nacradius-mgmt
+  ipv4-subnet: 172.20.27.0/24
+
+topology:
+  kinds:
+    linux:
+      sysctls:
+        net.ipv6.conf.all.disable_ipv6: 1
+        net.ipv6.conf.default.disable_ipv6: 1
+
+  nodes:
+    radius1:
+      kind: linux
+      image: naclab/radius:latest
+      env:
+        LAB_NAME: radius1
+        LAB_ADDR: 10.80.100.11/24
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/radius:/lab/bin:ro
+        - raddb:/lab/raddb:ro
+        - ../build/radius:/lab/gen:ro
+        - ../build/pki/radius:/lab/pki:ro
+        - ../build/events:/var/log/freeradius/nac
+        - ../build/live:/lab/live:ro
+      cmd: bash /lab/bin/start.sh
+
+    secops:
+      kind: linux
+      image: naclab/node:latest
+      binds:
+        - common.sh:/lab/common.sh:ro
+        - nodes/secops:/lab/node:ro
+        - ../build/secrets:/lab/secrets:ro
+        - ../build/events:/lab/events:ro
+        - ../build/live:/lab/live
+        - ../build/tester:/lab/tester:ro
+        - ../build/pki/tester:/lab/pki:ro
+      cmd: bash /lab/node/start.sh
+
+  links:
+    - endpoints: ["radius1:eth1", "secops:eth1"]

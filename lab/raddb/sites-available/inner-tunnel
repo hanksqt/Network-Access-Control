@@ -1,0 +1,55 @@
+# PEAP inner authentication: EAP-MSCHAPv2 against the rendered `users` file.
+server inner-tunnel {
+listen {
+	ipaddr = 127.0.0.1
+	port = 18120
+	type = auth
+}
+
+authorize {
+	filter_username
+	mschap
+	update control {
+		&Proxy-To-Realm := LOCAL
+	}
+	eap {
+		ok = return
+	}
+	files
+}
+
+authenticate {
+	Auth-Type MS-CHAP {
+		mschap
+	}
+	eap
+}
+
+post-auth {
+	# Reply items set in here stay in the tunnel unless copied out (W18). Strip what must
+	# never reach the outer reply, copy the rest to the outer session-state, and hand the
+	# real user name to the switch for accounting (W19).
+	update reply {
+		&User-Name !* ANY
+		&Message-Authenticator !* ANY
+		&EAP-Message !* ANY
+		&Proxy-State !* ANY
+		&MS-MPPE-Encryption-Types !* ANY
+		&MS-MPPE-Encryption-Policy !* ANY
+		&MS-MPPE-Send-Key !* ANY
+		&MS-MPPE-Recv-Key !* ANY
+	}
+	update {
+		&outer.session-state: += &reply:
+	}
+	update outer.session-state {
+		&User-Name := &request:User-Name
+	}
+
+	Post-Auth-Type REJECT {
+		update outer.session-state {
+			&Module-Failure-Message := &request:Module-Failure-Message
+		}
+	}
+}
+}

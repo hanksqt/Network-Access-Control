@@ -1,0 +1,80 @@
+# The NAC lab's main virtual server: 802.1X (EAP-TLS, PEAP) and MAB on 1812, accounting on 1813.
+server default {
+listen {
+	type = auth
+	ipaddr = *
+	port = 1812
+}
+
+listen {
+	type = acct
+	ipaddr = *
+	port = 1813
+}
+
+authorize {
+	filter_username
+	rewrite_calling_station_id
+
+	# MAB: Service-Type Call-Check and no EAP (flow C in 2.7).
+	if (&Service-Type == Call-Check && !&EAP-Message) {
+		nac_mab
+		return
+	}
+
+	# Only EAP and MAB are accepted.
+	if (!&EAP-Message) {
+		update reply {
+			&Reply-Message := "Only 802.1X (EAP) or MAB requests are accepted"
+		}
+		reject
+	}
+
+	eap {
+		ok = return
+	}
+
+	# Status-Server (RFC 5997): answered with an Access-Accept.
+	Autz-Type Status-Server {
+		ok
+	}
+}
+
+authenticate {
+	Auth-Type EAP {
+		eap
+	}
+}
+
+preacct {
+	rewrite_calling_station_id
+}
+
+accounting {
+	nac_acct_log
+}
+
+post-auth {
+	# PEAP: inner-tunnel left the inner reply (VLAN, Filter-Id, Class, Session-Timeout, the real
+	# User-Name) in session-state (W18, W19). The eap module already put the outer (anonymous)
+	# User-Name in the reply; drop it so the Accept carries only the real one.
+	if (&session-state:User-Name && &reply:User-Name && &request:User-Name && (&reply:User-Name == &request:User-Name)) {
+		update reply {
+			&User-Name !* ANY
+		}
+	}
+	update {
+		&reply: += &session-state:
+	}
+	nac_quarantine_check
+	nac_auth_log
+
+	Post-Auth-Type REJECT {
+		attr_filter.access_reject
+		# Adds the EAP-Failure when policy rejects mid-EAP.
+		eap
+		remove_reply_message_if_eap
+		nac_auth_log
+	}
+}
+}

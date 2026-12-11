@@ -1,0 +1,9 @@
+#!/bin/sh
+# Called by FreeRADIUS (exec nac_quarantine_check) with one normalized Calling-Station-Id.
+# Prints the Filter-Id reply item if that MAC is on the quarantine list. Always exits 0.
+mac=$1
+if printf '%s\n' "$mac" | grep -Eqx '[0-9A-F]{2}(-[0-9A-F]{2}){5}' \
+    && grep -qxF -- "$mac" /lab/live/quarantine 2>/dev/null; then
+  echo 'Filter-Id := "QUARANTINE"'
+fi
+exit 0

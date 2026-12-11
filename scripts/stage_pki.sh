@@ -32,4 +32,8 @@ put tester laptop1.corp.nac.test laptop2.corp.nac.test laptop3.corp.nac.test lap
   rogue.corp.nac.test
 
 chmod -R go-rwx "$STAGE"
+# FreeRADIUS runs as freerad and reads the CRL through a link into this bind mount (W16): the CA
+# and CRL are public, so make just those readable. The server key stays 0600.
+chmod 755 "$STAGE/radius"
+chmod 644 "$STAGE/radius/nac-ca.crt" "$STAGE/radius/nac-ca.crl.pem"
 echo "PKI staged in $STAGE"

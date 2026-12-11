@@ -1,0 +1,54 @@
+# EAP for the NAC lab. Replaces Ubuntu's file entirely (W17): no snakeoil certificate, and the only
+# trusted CA is the NAC Lab CA. EAP-TLS is the default, PEAP-MSCHAPv2 for users, no MD5 or GTC (W49).
+eap {
+	default_eap_type = tls
+	timer_expire = 60
+	ignore_unknown_eap_types = no
+	cisco_accounting_username_bug = no
+	max_sessions = ${max_requests}
+
+	tls-config tls-common {
+		private_key_file = ${certdir}/nac/server.key
+		certificate_file = ${certdir}/nac/server.crt
+		ca_file = ${certdir}/nac/ca.crt
+		# CA plus a link to the bind-mounted CRL, hashed by `openssl rehash` (W16).
+		ca_path = ${certdir}/nac/ca
+		check_crl = yes
+		# Re-read ca_path every 10 s so a reissued CRL bites without a restart (W15). Default 0 = never.
+		ca_path_reload_interval = 10
+		cipher_list = "DEFAULT"
+		cipher_server_preference = no
+		# TLS 1.3 for EAP is off by default in wpa_supplicant 2.10 (W23).
+		tls_min_version = "1.2"
+		tls_max_version = "1.2"
+		ecdh_curve = ""
+		# Fits in one EAPOL frame on a 1500 byte link (W22).
+		fragment_size = 1024
+		# Resumption would skip check-eap-tls and with it the policy (W48).
+		cache {
+			enable = no
+		}
+		verify {
+		}
+		ocsp {
+			enable = no
+		}
+	}
+
+	tls {
+		tls = tls-common
+		# Certificate policy (rendered nac_cert_policy). Its reply goes into the Access-Accept.
+		virtual_server = check-eap-tls
+	}
+
+	peap {
+		tls = tls-common
+		default_eap_type = mschapv2
+		copy_request_to_tunnel = no
+		use_tunneled_reply = no
+		virtual_server = "inner-tunnel"
+	}
+
+	mschapv2 {
+	}
+}

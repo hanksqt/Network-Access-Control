@@ -53,7 +53,7 @@ spike: ## Phase 2 data-plane spike: deploy, check, destroy (sudo)
 	bash scripts/spike.sh; rc=$$?; $(SUDO) containerlab destroy -t lab/spike.clab.yml --cleanup; exit $$rc
 
 radius-only: build ## Phase 6 FreeRADIUS-only lab and self-test (sudo)
-	bash scripts/radius_only.sh
+	SUDO=$(SUDO) bash scripts/radius_only.sh
 
 up: build ## Deploy the full lab and wait for every node (sudo)
 	$(SUDO) containerlab deploy -t lab/nac.clab.yml --reconfigure

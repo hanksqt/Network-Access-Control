@@ -1,0 +1,34 @@
+# NAC lab modules: the MAB allowlist, the quarantine list check and the event log (PROJECT_SPEC.md 2.12.6).
+
+# MAB allowlist, keyed on the Calling-Station-Id as rewrite_calling_station_id leaves it:
+# AA-BB-CC-DD-EE-FF (W27). Rendered by `nac render`.
+files authorized_macs {
+	key = "%{Calling-Station-Id}"
+	filename = ${modconfdir}/files/authorized_macs
+}
+
+# Every Access-Accept for a MAC on the quarantine list gets Filter-Id QUARANTINE, so a
+# re-authentication can't undo a quarantine (W36).
+exec nac_quarantine_check {
+	wait = yes
+	program = "/lab/bin/quarantine-check %{Calling-Station-Id}"
+	input_pairs = request
+	output_pairs = reply
+	shell_escape = yes
+	timeout = 5
+}
+
+# One line per authentication result and per accounting packet, read by useridd and the self-test.
+linelog nac_auth_log {
+	filename = /var/log/freeradius/nac/$ENV{LAB_NAME}.log
+	escape_filenames = no
+	permissions = 0644
+	format = "auth|%{reply:Packet-Type}|%{User-Name}|%{Calling-Station-Id}|%{NAS-IP-Address}|%{NAS-Port-Id}|%{EAP-Type}|%{reply:Tunnel-Private-Group-Id}|%{reply:Filter-Id}|%{reply:Class}|%l"
+}
+
+linelog nac_acct_log {
+	filename = /var/log/freeradius/nac/$ENV{LAB_NAME}.log
+	escape_filenames = no
+	permissions = 0644
+	format = "acct|%{Acct-Status-Type}|%{User-Name}|%{Calling-Station-Id}|%{Framed-IP-Address}|%{NAS-IP-Address}|%{NAS-Port-Id}|%{Acct-Session-Id}|%{Class}|%{Acct-Terminate-Cause}|%l"
+}

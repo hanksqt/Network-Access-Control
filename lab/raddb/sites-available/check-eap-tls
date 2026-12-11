@@ -1,0 +1,8 @@
+# Run once per EAP-TLS authentication, after the certificate chain, dates, purpose and CRL
+# checks passed, with TLS-Client-Cert-* set. The rendered nac_cert_policy accepts with reply
+# items (copied into the Access-Accept) or rejects.
+server check-eap-tls {
+authorize {
+	nac_cert_policy
+}
+}
