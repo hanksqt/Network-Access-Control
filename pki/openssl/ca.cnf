@@ -1,0 +1,68 @@
+# NAC Lab CA. Used by scripts/build_pki.sh, crl.sh and revoke.sh, which export:
+#   PKI_OUT  absolute path of the output directory (pki/out by default)
+#   SAN      subjectAltName for ext_server (set for every run; unused by other profiles)
+
+[ ca ]
+default_ca = ca_nac
+
+[ ca_nac ]
+dir              = $ENV::PKI_OUT
+database         = $dir/index.txt
+new_certs_dir    = $dir/newcerts
+serial           = $dir/serial
+crlnumber        = $dir/crlnumber
+certificate      = $dir/nac-ca.crt
+private_key      = $dir/private/nac-ca.key
+default_md       = sha256
+default_days     = 825
+default_crl_days = 7
+crl_extensions   = crl_ext
+unique_subject   = no
+copy_extensions  = none
+policy           = policy_cn
+email_in_dn      = no
+name_opt         = ca_default
+cert_opt         = ca_default
+
+[ policy_cn ]
+commonName = supplied
+
+[ req ]
+distinguished_name = req_dn
+string_mask        = utf8only
+
+[ req_dn ]
+
+[ crl_ext ]
+authorityKeyIdentifier = keyid:always
+
+[ ext_root ]
+basicConstraints       = critical, CA:true
+keyUsage               = critical, keyCertSign, cRLSign
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid:always
+
+# The RADIUS server's EAP certificate. Windows supplicants want serverAuth too (W13).
+[ ext_server ]
+basicConstraints       = critical, CA:false
+keyUsage               = critical, digitalSignature
+extendedKeyUsage       = serverAuth
+subjectAltName         = $ENV::SAN
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
+
+# Devices: OpenSSL checks the sslclient purpose for client certificates (W13).
+[ ext_client ]
+basicConstraints       = critical, CA:false
+keyUsage               = critical, digitalSignature
+extendedKeyUsage       = clientAuth
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
+
+# laptop4, the deliberate wrong-EKU case: serverAuth only.
+[ ext_wrong_eku ]
+basicConstraints       = critical, CA:false
+keyUsage               = critical, digitalSignature
+extendedKeyUsage       = serverAuth
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid
