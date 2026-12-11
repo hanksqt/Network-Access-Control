@@ -18,6 +18,7 @@ case "$1" in
     done
     : > /etc/resolv.conf
     for d in $dns; do echo "nameserver $d" >> /etc/resolv.conf; done
+    date +%s%N > /run/udhcpc.lease  # dhcp-restart.sh waits for this to change
     ;;
 esac
 exit 0
